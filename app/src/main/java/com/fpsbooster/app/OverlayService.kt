@@ -19,12 +19,18 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.TextView
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlin.concurrent.thread
 
 class OverlayService : Service() {
 
     private var ventana: WindowManager? = null
     private var panel: TextView? = null
     private val handler = Handler(Looper.getMainLooper())
+
+    @Volatile private var pingMs: Long = -1L
+    @Volatile private var midiendo = false
 
     private val actualizar = object : Runnable {
         override fun run() {
@@ -38,16 +44,40 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         iniciarNotificacion()
         if (panel == null) crearPanel()
+        if (!midiendo) iniciarPing()
         handler.removeCallbacks(actualizar)
         handler.post(actualizar)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        midiendo = false
         handler.removeCallbacks(actualizar)
         panel?.let { ventana?.removeView(it) }
         panel = null
         super.onDestroy()
+    }
+
+    private fun iniciarPing() {
+        midiendo = true
+        thread {
+            while (midiendo) {
+                val inicio = System.currentTimeMillis()
+                pingMs = try {
+                    Socket().use { s ->
+                        s.connect(InetSocketAddress("1.1.1.1", 443), 1500)
+                    }
+                    System.currentTimeMillis() - inicio
+                } catch (e: Exception) {
+                    -1L
+                }
+                try {
+                    Thread.sleep(2000)
+                } catch (e: InterruptedException) {
+                    return@thread
+                }
+            }
+        }
     }
 
     private fun iniciarNotificacion() {
@@ -105,6 +135,9 @@ class OverlayService : Service() {
         am.getMemoryInfo(info)
         val libreMb = info.availMem / (1024 * 1024)
 
-        return "$temp °C | Bat $porcentaje % | RAM libre $libreMb MB"
+        val p = pingMs
+        val ping = if (p < 0) "sin respuesta" else "$p ms"
+
+        return "$temp °C | Bat $porcentaje % | RAM $libreMb MB\nPing: $ping"
     }
 }
